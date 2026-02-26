@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA1vmnFb8lCEpJIuBt4LXpGHgsK7M7twoKXh9WitTmofXCBMBtZZKnepG0WRo+fGYMXL9gBoyMRwyGimqK26WyTp/xkCqBpuxhIKvH3nOSpBBnq3od7XMaQ/FW3juabY7NiSOjqsGIx0Xv7973W6lTFyDsdYDUvctqdUrxCLth64Yrpj1MQMnX6mwyFwpdDAefKmj6GCRLH9VkRQsAzp4QinutyKHz81pupUdVRciSLBGChEqKtV1gW3Y9CxbbKbZNk8hwruxpwCkLXYOpnpA3kWlQG2X59L+QzQxNt8IMUYmzbCVAL2wyq3fae2r+ZVnMkPUcwOQXTjKd+alX1nDi4wIDAQAB",
-  "name": "Merchant Bank Command Center",
+  "name": "MB tracker",
   "version": "1.0",
   "description": "Task management dashboard for Merchant Bank employees.",
   "permissions": [

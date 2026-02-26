@@ -1,65 +1,40 @@
-async function cleanupDuplicateUsers() {
-    try {
-        console.log("Starting cleanup of duplicate users...");
-        const usersRef = db.collection("users");
-        const snap = await usersRef.get();
+async function forceCleanup() {
+    console.log("Starting FORCE cleanup...");
+    const snap = await db.collection("users").get();
+    const docs = snap.docs.map(doc => ({ id: doc.id, data: doc.data(), ref: doc.ref }));
 
-        const emailsProcessed = new Set();
-        let deletedCount = 0;
+    // We expect the correct docs to literally be the email string (e.g. "nitish.kumar@getfive.in")
+    // Anything that is 20+ characters and doesn't contain an @ is a Firebase auto-ID.
+    const uidDocs = docs.filter(d => !d.id.includes('@') && d.id.length > 20);
+    const emailDocs = docs.filter(d => d.id.includes('@'));
 
-        // Separate docs into email-keyed and uid-keyed
-        const docs = snap.docs.map(doc => ({ id: doc.id, data: doc.data(), ref: doc.ref }));
+    let deletedCount = 0;
 
-        const emailDocs = docs.filter(d => d.id.includes("@"));
-        const uidDocs = docs.filter(d => !d.id.includes("@"));
-
-        console.log(`Found ${emailDocs.length} email-keyed docs and ${uidDocs.length} UID-keyed docs.`);
-
-        // For every UID doc, check if there's a corresponding email doc
-        for (const uidDoc of uidDocs) {
-            const email = uidDoc.data.email;
-            if (!email) {
-                console.warn(`Doc ${uidDoc.id} has no email, skipping.`);
-                continue;
-            }
-
-            const matchingEmailDoc = emailDocs.find(d => d.id === email);
-
-            if (matchingEmailDoc) {
-                // Duplicate exists! Merge properties and delete the UID doc.
-                console.log(`Found duplicate for ${email}. Deleting UID doc ${uidDoc.id}`);
-
-                // Merge assigned_projects
-                const oldProjects = uidDoc.data.assigned_projects || [];
-                const newProjects = matchingEmailDoc.data.assigned_projects || [];
-
-                const mergedProjects = [...new Set([...oldProjects, ...newProjects])];
-
-                await matchingEmailDoc.ref.update({
-                    assigned_projects: mergedProjects
-                });
-
-                await uidDoc.ref.delete();
-                deletedCount++;
-                console.log(`Successfully merged and deleted ${uidDoc.id}.`);
-            } else {
-                // Only a UID doc exists for this email. Migrate it.
-                console.log(`Migrating ${uidDoc.id} to ${email}`);
-                const dataToMigrate = { ...uidDoc.data, uid: uidDoc.id };
-                await db.collection("users").doc(email).set(dataToMigrate);
-                await uidDoc.ref.delete();
-                deletedCount++;
-                console.log(`Successfully migrated ${uidDoc.id} to ${email}.`);
-            }
+    for (const uidDoc of uidDocs) {
+        const email = uidDoc.data.email;
+        if (!email) {
+            console.log(`Deleting ${uidDoc.id} because it has no email attached.`);
+            await uidDoc.ref.delete();
+            deletedCount++;
+            continue;
         }
 
-        console.log(`Cleanup complete! Deleted/migrated ${deletedCount} duplicate docs.`);
-        alert(`Cleanup complete! Deleted/migrated ${deletedCount} duplicate docs.`);
-    } catch (e) {
-        console.error("Cleanup error:", e);
-        alert("Cleanup error: " + e.message);
+        const matchingEmailDoc = emailDocs.find(d => d.id === email);
+
+        if (matchingEmailDoc) {
+            console.log(`Found duplicate UID doc ${uidDoc.id} for email ${email}. Deleting...`);
+            // Just delete it. The user said they already assigned the project to the main one manually.
+            await uidDoc.ref.delete();
+            deletedCount++;
+        } else {
+            console.log(`UID doc ${uidDoc.id} has email ${email} but no matching email doc exists! Migrating...`);
+            await db.collection("users").doc(email).set({ ...uidDoc.data, uid: uidDoc.id });
+            await uidDoc.ref.delete();
+            deletedCount++;
+        }
     }
+    alert(`Force cleanup complete! Deleted ${deletedCount} bad documents.`);
+    console.log("Done.");
 }
 
-// Call this from console or link to a temporary button
-// cleanupDuplicateUsers();
+// forceCleanup();

@@ -4,13 +4,13 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Merchant Bank Command Center</title>
+    <title>MB tracker</title>
     <link rel="stylesheet" href="styles.css">
 </head>
 
 <body>
     <div id="login-container" class="hidden">
-        <h1>Command Center Login</h1>
+        <h1>MB tracker Login</h1>
         <button id="google-login-btn">Sign in with Google</button>
     </div>
 
@@ -342,6 +342,24 @@
             </div>
         </div>
     </div>
+
+    <!-- Employee Graph Modal -->
+    <div id="employee-graph-modal" class="modal hidden">
+        <div class="modal-content modal-wide">
+            <span class="close-modal" id="close-emp-graph-modal">&times;</span>
+            <div class="dashboard-header"
+                style="padding-bottom:10px; border-bottom:1px solid #eee; margin-bottom:15px;">
+                <h2 id="emp-graph-title" style="margin:0;">Employee Performance Graph</h2>
+                <div id="emp-graph-subtitle" style="font-size:12px; color:#7f8c8d; margin-top:5px;"></div>
+            </div>
+            <div style="width: 100%; max-width: 800px; margin: 0 auto; height: 400px; position: relative;">
+                <canvas id="emp-performance-chart"></canvas>
+            </div>
+        </div>
+    </div>
+
+    <!-- Chart.js -->
+    <script src="libs/chart.umd.js"></script>
 
     <!-- Firebase Compat SDKs (Local) -->
     <script src="libs/firebase-app-compat.js"></script>

@@ -508,9 +508,8 @@ function loadProjectTasks(projectId) {
                 tasksQuery = tasksQuery.where("targetWeek", "<=", currentWeek + 1);
             }
         } else {
-            // Standard Employee Logic (Query-level filtering)
-            // Fetch ONLY this user's tasks
-            tasksQuery = tasksQuery.where("actualAssigneeEmail", "==", userData.email);
+            // Standard Employee Logic
+            // The Next Week Tasks logic is hidden for regular users
             if (showNextWeekBtn) {
                 showNextWeekBtn.classList.add("hidden");
             }
@@ -520,7 +519,16 @@ function loadProjectTasks(projectId) {
         unsubscribeTasks = tasksQuery.onSnapshot((snapshot) => {
             const allTasks = [];
             snapshot.forEach((doc) => {
-                allTasks.push({ id: doc.id, ...doc.data() });
+                const taskData = doc.data();
+
+                // If not an RM, filter strictly to tasks the user is assigned to
+                if (!isRM) {
+                    if (!taskData.actualAssigneeEmail) return;
+                    const assignedEmails = taskData.actualAssigneeEmail.split(",").map(e => e.trim());
+                    if (!assignedEmails.includes(userData.email)) return;
+                }
+
+                allTasks.push({ id: doc.id, ...taskData });
             });
 
             // Store for Dashboard
@@ -549,10 +557,12 @@ function loadProjectTasks(projectId) {
             console.log(`DEBUG: ${visibleTasks.length} tasks visible after week filtering.`);
 
             // Scorecard Calculation (Always for Current User, excluding not_applicable)
-            const userTasks = allTasks.filter(t =>
-                t.actualAssigneeEmail === userData.email &&
-                t.requirement !== "not_applicable"
-            );
+            const userTasks = allTasks.filter(t => {
+                if (t.requirement === "not_applicable") return false;
+                if (!t.actualAssigneeEmail) return false;
+                const emails = t.actualAssigneeEmail.split(",").map(e => e.trim());
+                return emails.includes(userData.email);
+            });
             console.log(`DEBUG: Scorecard - User has ${userTasks.length} total assigned tasks.`);
             const totalAssigned = userTasks.length;
             const completedCount = userTasks.filter(t => t.status === "completed").length;
@@ -579,9 +589,11 @@ function loadProjectTasks(projectId) {
 
             // If not team feed and not assign mode, filter to only this user's tasks
             if (!showTeamFeed && !assignMode) {
-                visibleTasks = visibleTasks.filter(task =>
-                    task.actualAssigneeEmail === userData.email
-                );
+                visibleTasks = visibleTasks.filter(task => {
+                    if (!task.actualAssigneeEmail) return false;
+                    const emails = task.actualAssigneeEmail.split(",").map(e => e.trim());
+                    return emails.includes(userData.email);
+                });
             }
 
             renderTasks(visibleTasks, currentWeek);
@@ -728,11 +740,15 @@ function createTaskCard(task) {
     div.className = "task-card";
     if (task.status === "completed") div.classList.add("completed");
 
-    // Find assignee display name
-    const assigneeMember = projectTeamCache.find(m => m.email === task.actualAssigneeEmail);
-    const assigneeDisplay = assigneeMember
-        ? `${assigneeMember.role} - ${assigneeMember.name}`
-        : (task.actualAssigneeEmail || "Unassigned");
+    // Handle multi-assignee display
+    const emailsRaw = (task.actualAssigneeEmail || "Unassigned").split(",").map(e => e.trim()).filter(e => e !== "");
+    const finalEmails = emailsRaw.length > 0 ? emailsRaw : ["Unassigned"];
+
+    const assigneeDisplays = finalEmails.map(email => {
+        const member = projectTeamCache.find(m => m.email === email);
+        return member ? `${member.role} - ${member.name}` : email;
+    });
+    const assigneeDisplay = assigneeDisplays.join(", ");
 
     // Status Display Text
     const statusText = task.status.replace("_", " ").toUpperCase();
@@ -803,6 +819,26 @@ function createTaskCard(task) {
         requirementSelect.addEventListener("change", async (e) => {
             const value = e.target.value;
             if (!value) return;
+
+            if (value === "not_applicable") {
+                const taskName = task.Task_Name || task.taskName || "this task";
+                let projectName = task.projectId || "this project";
+
+                // Retrieve the active project name from the UI dropdown
+                const activeProjOpt = document.querySelector(`#active-project option[value="${task.projectId}"]`);
+                if (activeProjOpt && activeProjOpt.textContent) {
+                    // textContent includes "ProjectName (PRJ-X)"
+                    projectName = activeProjOpt.textContent;
+                }
+
+                // Exact prompt string requested by user
+                const confirmed = confirm(`Are you sure task "${taskName}" is not applicable for project "${projectName}"?`);
+                if (!confirmed) {
+                    e.target.value = ""; // Reset dropdown to placeholder
+                    return;
+                }
+            }
+
             await setRequirement(task, value);
         });
     }
@@ -1995,40 +2031,46 @@ function generateProjectOverview(tasksToRender) {
         });
     }
     tasks.forEach(task => {
-        const email = task.actualAssigneeEmail || "Unassigned";
-        if (!empStats[email]) {
-            empStats[email] = {
-                name: task.assigneeName || email.split("@")[0], role: task.assigneeRole || "N/A",
-                total: 0, completed: 0, pending: 0, inProgress: 0,
-                onTime: 0, totalDurationDays: 0, durationCount: 0,
-                overduePending: 0, totalOverdueDays: 0
-            };
-        }
-        const s = empStats[email];
-        s.total++;
-        if (task.status === "completed") {
-            s.completed++;
-            if (task.startTime && task.endTime) {
-                const st = task.startTime.toDate ? task.startTime.toDate() : new Date(task.startTime);
-                const en = task.endTime.toDate ? task.endTime.toDate() : new Date(task.endTime);
-                const d = (en - st) / 86400000;
-                if (d >= 0) { s.totalDurationDays += d; s.durationCount++; }
+        const emailsString = task.actualAssigneeEmail || "Unassigned";
+        const emailsRaw = emailsString.split(",").map(e => e.trim()).filter(e => e !== "");
+        const finalEmails = emailsRaw.length > 0 ? emailsRaw : ["Unassigned"];
+
+        finalEmails.forEach(email => {
+            if (!empStats[email]) {
+                empStats[email] = {
+                    name: task.assigneeName || email.split("@")[0], role: task.assigneeRole || "N/A",
+                    total: 0, completed: 0, pending: 0, inProgress: 0,
+                    onTime: 0, totalDurationDays: 0, durationCount: 0,
+                    overduePending: 0, totalOverdueDays: 0
+                };
             }
-            if (task.deadline && task.endTime) {
-                const dl = task.deadline.toDate ? task.deadline.toDate() : new Date(task.deadline);
-                const en = task.endTime.toDate ? task.endTime.toDate() : new Date(task.endTime);
-                if (en <= dl) s.onTime++;
+            const s = empStats[email];
+            s.total++;
+            if (task.status === "completed") {
+                s.completed++;
+                if (task.startTime && task.endTime) {
+                    const st = task.startTime.toDate ? task.startTime.toDate() : new Date(task.startTime);
+                    const en = task.endTime.toDate ? task.endTime.toDate() : new Date(task.endTime);
+                    const d = (en - st) / 86400000;
+                    if (d >= 0) { s.totalDurationDays += d; s.durationCount++; }
+                }
+                if (task.deadline && task.endTime) {
+                    const dl = task.deadline.toDate ? task.deadline.toDate() : new Date(task.deadline);
+                    const en = task.endTime.toDate ? task.endTime.toDate() : new Date(task.endTime);
+                    if (en <= dl) s.onTime++;
+                }
+            } else if (task.status === "in_progress" || task.status === "on_hold") {
+                s.inProgress++;
+            } else if (task.status === "pending") {
+                s.pending++;
+                if (task.deadline) {
+                    const dl = task.deadline.toDate ? task.deadline.toDate() : new Date(task.deadline);
+                    if (now2 > dl) { s.overduePending++; s.totalOverdueDays += (now2 - dl) / 86400000; }
+                }
             }
-        } else if (task.status === "in_progress" || task.status === "on_hold") {
-            s.inProgress++;
-        } else if (task.status === "pending") {
-            s.pending++;
-            if (task.deadline) {
-                const dl = task.deadline.toDate ? task.deadline.toDate() : new Date(task.deadline);
-                if (now2 > dl) { s.overduePending++; s.totalOverdueDays += (now2 - dl) / 86400000; }
-            }
-        }
+        });
     });
+
     let empRows = "";
     Object.values(empStats).forEach(s => {
         const rate = s.total === 0 ? 0 : Math.round((s.completed / s.total) * 100);
@@ -2148,51 +2190,56 @@ function generateEmployeeReport(tasksToRender) {
     }
 
     tasks.forEach(task => {
-        const email = task.actualAssigneeEmail || "Unassigned";
-        if (!stats[email]) {
-            const name = task.assigneeName || (email === "Unassigned" ? "Unassigned" : email.split("@")[0]);
-            stats[email] = {
-                name, role: task.assigneeRole || "N/A",
-                total: 0, completed: 0, pending: 0, inProgress: 0,
-                onTime: 0, overdueCompleted: 0, totalDurationDays: 0, durationCount: 0,
-                overduePending: 0, totalOverdueDays: 0
-            };
-        }
-        const s = stats[email];
-        s.total++;
+        const emailsString = task.actualAssigneeEmail || "Unassigned";
+        const emailsRaw = emailsString.split(",").map(e => e.trim()).filter(e => e !== "");
+        const finalEmails = emailsRaw.length > 0 ? emailsRaw : ["Unassigned"];
 
-        if (task.status === "completed") {
-            s.completed++;
-            // Avg duration
-            if (task.startTime && task.endTime) {
-                const start = task.startTime.toDate ? task.startTime.toDate() : new Date(task.startTime);
-                const end = task.endTime.toDate ? task.endTime.toDate() : new Date(task.endTime);
-                const days = (end - start) / (1000 * 60 * 60 * 24);
-                if (days >= 0) { s.totalDurationDays += days; s.durationCount++; }
+        finalEmails.forEach(email => {
+            if (!stats[email]) {
+                const name = task.assigneeName || (email === "Unassigned" ? "Unassigned" : email.split("@")[0]);
+                stats[email] = {
+                    name, role: task.assigneeRole || "N/A",
+                    total: 0, completed: 0, pending: 0, inProgress: 0,
+                    onTime: 0, overdueCompleted: 0, totalDurationDays: 0, durationCount: 0,
+                    overduePending: 0, totalOverdueDays: 0
+                };
             }
-            // On-time check
-            if (task.deadline && task.endTime) {
-                const deadline = task.deadline.toDate ? task.deadline.toDate() : new Date(task.deadline);
-                const end = task.endTime.toDate ? task.endTime.toDate() : new Date(task.endTime);
-                if (end <= deadline) s.onTime++; else s.overdueCompleted++;
-            }
-        } else if (task.status === "in_progress" || task.status === "on_hold") {
-            s.inProgress++;
-        } else if (task.status === "pending") {
-            s.pending++;
-            // Overdue pending: past deadline and still pending
-            if (task.deadline) {
-                const deadline = task.deadline.toDate ? task.deadline.toDate() : new Date(task.deadline);
-                if (now > deadline) {
-                    s.overduePending++;
-                    s.totalOverdueDays += (now - deadline) / (1000 * 60 * 60 * 24);
+            const s = stats[email];
+            s.total++;
+
+            if (task.status === "completed") {
+                s.completed++;
+                // Avg duration
+                if (task.startTime && task.endTime) {
+                    const start = task.startTime.toDate ? task.startTime.toDate() : new Date(task.startTime);
+                    const end = task.endTime.toDate ? task.endTime.toDate() : new Date(task.endTime);
+                    const days = (end - start) / (1000 * 60 * 60 * 24);
+                    if (days >= 0) { s.totalDurationDays += days; s.durationCount++; }
+                }
+                // On-time check
+                if (task.deadline && task.endTime) {
+                    const deadline = task.deadline.toDate ? task.deadline.toDate() : new Date(task.deadline);
+                    const end = task.endTime.toDate ? task.endTime.toDate() : new Date(task.endTime);
+                    if (end <= deadline) s.onTime++; else s.overdueCompleted++;
+                }
+            } else if (task.status === "in_progress" || task.status === "on_hold") {
+                s.inProgress++;
+            } else if (task.status === "pending") {
+                s.pending++;
+                // Overdue pending: past deadline and still pending
+                if (task.deadline) {
+                    const deadline = task.deadline.toDate ? task.deadline.toDate() : new Date(task.deadline);
+                    if (now > deadline) {
+                        s.overduePending++;
+                        s.totalOverdueDays += (now - deadline) / (1000 * 60 * 60 * 24);
+                    }
                 }
             }
-        }
+        });
     });
 
     let tableRows = "";
-    Object.values(stats).forEach(s => {
+    Object.entries(stats).forEach(([email, s]) => {
         const rate = s.total === 0 ? 0 : Math.round((s.completed / s.total) * 100);
         const onTimeRate = s.completed === 0 ? "N/A" : Math.round((s.onTime / s.completed) * 100) + "%";
         const avgDays = s.durationCount === 0 ? "N/A" : (s.totalDurationDays / s.durationCount).toFixed(1) + "d";
@@ -2202,7 +2249,7 @@ function generateEmployeeReport(tasksToRender) {
         const onTimeColor = s.completed === 0 ? "#aaa" : (parseInt(onTimeRate) >= 80 ? "#27ae60" : parseInt(onTimeRate) >= 50 ? "#f39c12" : "#e74c3c");
 
         tableRows += `
-            <tr style="border-bottom: 1px solid #f0f0f0;">
+            <tr class="employee-report-row" data-email="${email}" data-name="${s.name}" style="border-bottom: 1px solid #f0f0f0; cursor: pointer; transition: background 0.2s;" onmouseover="this.style.backgroundColor='#f9f9f9'" onmouseout="this.style.backgroundColor='transparent'">
                 <td style="display:flex; align-items:center; gap:10px; padding:12px 12px 12px 0;">
                     <div style="width:32px; height:32px; background:linear-gradient(135deg,#667eea,#764ba2); border-radius:50%; display:flex; align-items:center; justify-content:center; font-size:13px; font-weight:bold; color:#fff; flex-shrink:0;">${initial}</div>
                     <div>
@@ -2249,10 +2296,23 @@ function generateEmployeeReport(tasksToRender) {
                     ${tableRows}
                 </tbody>
             </table>
+            <div style="text-align:center; padding-top:10px; font-size:12px; color:#888;">
+                <em>Click any row to view the employee's historical performance chart.</em>
+            </div>
         </div>
     `;
 
     dashboardContent.innerHTML = html + generateDebugHtml();
+
+    // Attach click listeners for Employee Graph
+    const rows = dashboardContent.querySelectorAll(".employee-report-row");
+    rows.forEach(row => {
+        row.addEventListener("click", () => {
+            const rowEmail = row.getAttribute("data-email");
+            const rowName = row.getAttribute("data-name");
+            openEmployeeGraphModal(rowEmail, rowName);
+        });
+    });
 }
 
 function generateDebugHtml() {
@@ -2753,4 +2813,221 @@ async function generateProjectRowHtml(project, isCompletedView = false) {
             <td>${actionsHtml}</td>
         </tr>
     `;
+}
+
+// ==========================================
+// EMPLOYEE PERFORMANCE GRAPH LOGIC
+// ==========================================
+
+let employeeChartInstance = null; // Store globally to destroy before re-render
+
+const closeEmpGraphModal = document.getElementById("close-emp-graph-modal");
+if (closeEmpGraphModal) {
+    closeEmpGraphModal.addEventListener("click", () => {
+        document.getElementById("employee-graph-modal").classList.add("hidden");
+    });
+}
+
+function openEmployeeGraphModal(email, name) {
+    const modal = document.getElementById("employee-graph-modal");
+    const titleEl = document.getElementById("emp-graph-title");
+    const subtitleEl = document.getElementById("emp-graph-subtitle");
+    const canvas = document.getElementById("emp-performance-chart");
+
+    if (!modal || !canvas) return;
+
+    titleEl.textContent = `Performance: ${name}`;
+    subtitleEl.textContent = `Email: ${email}`;
+
+    // 1. Get all tasks strictly assigned to this email
+    const myTasks = allProjectTasks.filter(t => {
+        if (t.requirement === "not_applicable") return false;
+        if (!t.actualAssigneeEmail) return false;
+        const emails = t.actualAssigneeEmail.split(",").map(e => e.trim());
+        return emails.includes(email);
+    });
+
+    if (myTasks.length === 0) {
+        alert("No tasks assigned to " + name + " yet.");
+        return;
+    }
+
+    // 2. Helper to get Monday of a given date at 00:00 (for weekly bucketing)
+    function getMonday(d) {
+        const dt = new Date(d);
+        const day = dt.getDay();
+        const diff = dt.getDate() - day + (day === 0 ? -6 : 1);
+        const mon = new Date(dt.setDate(diff));
+        mon.setHours(0, 0, 0, 0);
+        return mon;
+    }
+
+    // 3. For each task, compute introduced Monday and completed Monday
+    const taskDetails = myTasks.map(t => {
+        // Find projectId in data or fallback
+        const pid = t.projectId || t._sourceProject;
+        if (!pid || !projectStartDates[pid]) return null;
+
+        const sDateData = projectStartDates[pid];
+        const sDate = sDateData.toDate ? sDateData.toDate() : new Date(sDateData);
+
+        const targetWeek = t.targetWeek || t.Week || t.week || 1;
+        // Introduced date = Project Start + (Weeks - 1)
+        const introDate = new Date(sDate.getTime() + (targetWeek - 1) * 7 * 86400000);
+        const introMonday = getMonday(introDate).getTime();
+
+        let compMonday = null;
+        if (t.status === "completed" && t.endTime) {
+            const eDate = t.endTime.toDate ? t.endTime.toDate() : new Date(t.endTime);
+            compMonday = getMonday(eDate).getTime();
+        }
+
+        return { introMonday, compMonday };
+    }).filter(t => t !== null);
+
+    if (taskDetails.length === 0) {
+        alert("No valid timeline data available for " + name);
+        return;
+    }
+
+    // 4. Find the min and max Mondays
+    let minMonday = Number.MAX_SAFE_INTEGER;
+    let maxMonday = getMonday(new Date()).getTime();
+
+    taskDetails.forEach(t => {
+        if (t.introMonday < minMonday) minMonday = t.introMonday;
+        if (t.compMonday && t.compMonday > maxMonday) maxMonday = t.compMonday;
+    });
+
+    if (minMonday > maxMonday) minMonday = maxMonday;
+
+    // 5. Build timeline buckets
+    const weeks = [];
+    let currentM = minMonday;
+    while (currentM <= maxMonday) {
+        weeks.push(currentM);
+        currentM += 7 * 86400000;
+    }
+
+    // 6. Calculate stats per week
+    const labels = [];
+    const dataPoints = [];
+    const tooltipData = [];
+
+    weeks.forEach(weekMs => {
+        const dateObj = new Date(weekMs);
+        const labelStr = dateObj.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+        labels.push("Week of " + labelStr);
+
+        let thisWeekActive = 0;
+        let thisWeekCompleted = 0;
+        let rolloverActive = 0;
+        let rolloverCompleted = 0;
+
+        taskDetails.forEach(t => {
+            // Task is active if introduced before/during this week AND NOT completed strictly before this week
+            if (t.introMonday <= weekMs) {
+                if (!t.compMonday || t.compMonday >= weekMs) {
+
+                    if (t.introMonday === weekMs) {
+                        thisWeekActive++;
+                        if (t.compMonday === weekMs) thisWeekCompleted++;
+                    } else {
+                        rolloverActive++;
+                        if (t.compMonday === weekMs) rolloverCompleted++;
+                    }
+                }
+            }
+        });
+
+        const activeCount = thisWeekActive + rolloverActive;
+        const completedCount = thisWeekCompleted + rolloverCompleted;
+
+        let score = 0;
+        if (activeCount > 0) {
+            // Formula: (Completed/Active - 1) * 100
+            score = ((completedCount / activeCount) - 1) * 100;
+        }
+        dataPoints.push(Math.round(score));
+
+        tooltipData.push({
+            totalActive: activeCount,
+            totalCompleted: completedCount,
+            thisWeekActive: thisWeekActive,
+            thisWeekCompleted: thisWeekCompleted,
+            rolloverActive: rolloverActive,
+            rolloverCompleted: rolloverCompleted
+        });
+    });
+
+    // 7. Render Chart
+    modal.classList.remove("hidden");
+
+    if (employeeChartInstance) {
+        employeeChartInstance.destroy();
+    }
+
+    const ctx = canvas.getContext('2d');
+    employeeChartInstance = new Chart(ctx, {
+        type: 'line',
+        data: {
+            labels: labels,
+            datasets: [{
+                label: 'Performance Score (%)',
+                data: dataPoints,
+                borderColor: '#e74c3c',
+                backgroundColor: 'rgba(231, 76, 60, 0.1)',
+                borderWidth: 2,
+                pointBackgroundColor: '#c0392b',
+                pointRadius: 4,
+                pointHoverRadius: 6,
+                fill: true,
+                tension: 0.3
+            }]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            scales: {
+                y: {
+                    min: -100,
+                    max: 0, // Performance max is mathematically 0 under this framework, or maybe >0 if early?
+                    title: {
+                        display: true,
+                        text: 'Score (%)'
+                    }
+                },
+                x: {
+                    title: {
+                        display: true,
+                        text: 'Timeline'
+                    },
+                    ticks: {
+                        autoSkip: true,
+                        maxTicksLimit: 12
+                    }
+                }
+            },
+            plugins: {
+                tooltip: {
+                    callbacks: {
+                        label: function (context) {
+                            const idx = context.dataIndex;
+                            const td = tooltipData[idx];
+                            const lines = [
+                                `Score: ${context.parsed.y}%`,
+                                `Total Tasks: ${td.totalCompleted}/${td.totalActive}`,
+                                `This Week: ${td.thisWeekCompleted}/${td.thisWeekActive}`,
+                                `Rollover: ${td.rolloverCompleted}/${td.rolloverActive}`
+                            ];
+                            return lines;
+                        }
+                    }
+                },
+                legend: {
+                    position: 'top',
+                }
+            }
+        }
+    });
 }
