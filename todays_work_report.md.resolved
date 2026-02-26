@@ -1,0 +1,37 @@
+# Daily Report: Project Architecture & Array Refactoring
+
+*Date: February 26, 2026*
+
+## Overview
+Today's development primarily focused on refactoring how project assignments are handled and stored within the application, creating a more scalable "Single Source of Truth" database architecture via Firebase. We also introduced rich custom modals and fixed several bugs related to handling new data formats.
+
+---
+
+## 1. Single Source of Truth Refactoring
+**Problem:** The `users` collection in the database had an `assigned_projects` array for every individual. When creating or editing a team, the system had to perform a massive amount of redundant database writes to update everyone's user profiles. As the system scaled, this was inefficient and prone to synchronization bugs.
+**Solution:** 
+- The `assigned_projects` array was entirely removed from [dashboard.js](file:///c:/Users/FetFive/Desktop/Projects/Extension_MB_Projects_DB/dashboard.js) workflows (e.g., project creation, team management, rendering dashboards).
+- Implemented **Dynamic Project Loading**: When a user logs in, the app now uses a new function, [fetchAndLoadUserProjects](file:///c:/Users/FetFive/Desktop/Projects/Extension_MB_Projects_DB/dashboard.js#237-293), which queries the `projects` collection directly and scans it for the user's email across all potential role fields (`Project_RM`, `Project_FDD`, `Project_Sec`, `Project_PC`, `Project_AM`, and additional members).
+- This guarantees the user's dashboard is always 100% in sync with the actual active `projects` data without redundant `users` database updates.
+
+## 2. Array Database Storage Migration
+**Problem:** Multi-select dropdowns (such as multiple FDD or AM members for a project) were previously combining values and saving them as a comma-separated string [("test@email.com, test2@email.com")](file:///c:/Users/FetFive/Desktop/Projects/Extension_MB_Projects_DB/dashboard.js#3042-3053).
+**Solution:**
+- Rewrote [getMultiSelectValues()](file:///c:/Users/FetFive/Desktop/Projects/Extension_MB_Projects_DB/dashboard.js#1404-1410) so that new projects natively save multi-select user interactions as real Javascript Arrays in Firestore.
+- Refactored `actualAssigneeEmail` references throughout the codebase (during creation and retrieval) to cleanly handle assignments.
+
+## 3. Bug Fixes (Array Migration Phase)
+**Problem 1 - The "String vs Array" Crash:** Older projects saved team assignees as comma-separated strings. Newly generated projects (`PR010`) now save them as native Arrays. When the code loaded the new `PR010` project tasks, it tried to execute `.split(",")` on the array object, causing the Javascript parser to crash. This resulted in an empty project dashboard.
+**Solution 1:** Created a new helper script `parseEmailsToArray()` which intelligently checks the data type. If the data is an old comma-separated string, it splits it. If the data is already a newly minted Array, it passes it through. This successfully handled backwards compatibility across all views (Scorecards, Team Feeds, Edit Tasks).
+
+**Problem 2 - Unnamed Projects in Dropdown:** New dynamically injected project data was registering an empty name in selection dropdowns and the Export CSV list.
+**Solution 2:** Project titles were saved into Firestore as `Project_Name`, but the Javascript logic was attempting to read `projectName`. Replaced instances of `projectName` with a resilient fallback system: `Project_Name || projectName` across [loadProjects](file:///c:/Users/FetFive/Desktop/Projects/Extension_MB_Projects_DB/dashboard.js#336-468) and CSV export loops.
+
+## 4. UI/UX Enhancements
+**Custom Project Complete Modal:**
+- Replaced the boring, default browser `confirm()` popup with a custom HTML modal.
+- Modified the "Complete Project" button to dynamically calculate and pass total, completed, and pending task statistics.
+- The modal displays these stats color-coded before finalizing project completion.
+
+**Completed Projects Filtering:**
+- Updated SQL/Firebase query logic and [loadProjects()](file:///c:/Users/FetFive/Desktop/Projects/Extension_MB_Projects_DB/dashboard.js#336-468) filtering to ensure any project with `Project_Status === "completed"` no longer appears in User Dashboards, Admin Dropdowns, or CSV Export lists.

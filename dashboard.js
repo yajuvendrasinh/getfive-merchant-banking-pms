@@ -59,6 +59,13 @@ const completedProjectsList = document.getElementById("completed-projects-list")
 const toggleCompletedProjectsBtn = document.getElementById("toggle-completed-projects-btn");
 const backToDashboardBtn = document.getElementById("back-to-dashboard-btn");
 
+// Export CSV Elements
+const exportCsvBtn = document.getElementById("export-csv-btn");
+const exportCsvModal = document.getElementById("export-csv-modal");
+const closeExportCsvModal = document.getElementById("close-export-csv-modal");
+const exportSelectAllcb = document.getElementById("export-select-all");
+const exportProjectsList = document.getElementById("export-projects-list");
+const confirmExportCsvBtn = document.getElementById("confirm-export-csv-btn");
 
 let currentUser = null;
 let userData = null;
@@ -3028,6 +3035,156 @@ function openEmployeeGraphModal(email, name) {
                     position: 'top',
                 }
             }
+        }
+    });
+}
+
+// ==========================================
+// Export CSV Logic
+// ==========================================
+
+if (exportCsvBtn) {
+    exportCsvBtn.addEventListener("click", async () => {
+        exportCsvModal.classList.remove("hidden");
+        exportProjectsList.innerHTML = "<p>Loading projects...</p>";
+        if (exportSelectAllcb) exportSelectAllcb.checked = false;
+
+        try {
+            const allProjectsSnap = await db.collection("projects").get();
+            exportProjectsList.innerHTML = "";
+
+            if (allProjectsSnap.empty) {
+                exportProjectsList.innerHTML = "<p>No active projects found.</p>";
+                return;
+            }
+
+            allProjectsSnap.forEach(pDoc => {
+                const pData = pDoc.data();
+                const pName = pData.projectName || "Unnamed Project";
+
+                const div = document.createElement("div");
+                div.style.marginBottom = "8px";
+                div.innerHTML = `
+                    <label style="cursor: pointer;">
+                        <input type="checkbox" class="export-project-cb" value="${pDoc.id}" data-name="${pName}">
+                        ${pName} (${pDoc.id})
+                    </label>
+                `;
+                exportProjectsList.appendChild(div);
+            });
+
+            const checkboxes = document.querySelectorAll(".export-project-cb");
+            checkboxes.forEach(cb => {
+                cb.addEventListener("change", () => {
+                    if (exportSelectAllcb) {
+                        const allChecked = Array.from(document.querySelectorAll(".export-project-cb")).every(c => c.checked);
+                        exportSelectAllcb.checked = allChecked;
+                    }
+                });
+            });
+
+        } catch (error) {
+            console.error("Error loading projects for export:", error);
+            exportProjectsList.innerHTML = "<p style='color: red;'>Error loading projects.</p>";
+        }
+    });
+}
+
+if (closeExportCsvModal) {
+    closeExportCsvModal.addEventListener("click", () => {
+        exportCsvModal.classList.add("hidden");
+    });
+}
+
+if (exportSelectAllcb) {
+    exportSelectAllcb.addEventListener("change", (e) => {
+        const isChecked = e.target.checked;
+        const checkboxes = document.querySelectorAll(".export-project-cb");
+        checkboxes.forEach(cb => {
+            cb.checked = isChecked;
+        });
+    });
+}
+
+if (confirmExportCsvBtn) {
+    confirmExportCsvBtn.addEventListener("click", async () => {
+        const checkboxes = document.querySelectorAll(".export-project-cb:checked");
+        if (checkboxes.length === 0) {
+            alert("Please select at least one project to export.");
+            return;
+        }
+
+        const selectedProjects = Array.from(checkboxes).map(cb => ({
+            id: cb.value,
+            name: cb.getAttribute("data-name")
+        }));
+
+        const originalText = confirmExportCsvBtn.textContent;
+        confirmExportCsvBtn.textContent = "Exporting... Please wait";
+        confirmExportCsvBtn.disabled = true;
+
+        try {
+            let csvContent = "Project Name,Project ID,Task Name,Phase,Target Week,Requirement,Status,Assignee Email,Start Time,End Time,Remarks\n";
+
+            for (const proj of selectedProjects) {
+                const trackerCollection = `${proj.id}_tracker`;
+                const tasksSnap = await db.collection(trackerCollection).get();
+
+                tasksSnap.forEach(doc => {
+                    const t = doc.data();
+
+                    const startTime = t.startTime ? (t.startTime.toDate ? t.startTime.toDate().toLocaleString() : new Date(t.startTime).toLocaleString()) : "";
+                    const endTime = t.endTime ? (t.endTime.toDate ? t.endTime.toDate().toLocaleString() : new Date(t.endTime).toLocaleString()) : "";
+
+                    let remarksStr = "";
+                    if (t.remarks && Array.isArray(t.remarks)) {
+                        remarksStr = t.remarks.map(r => `${r.senderName}: ${r.text}`).join(" | ");
+                    }
+
+                    const escapeCsv = (str) => {
+                        if (str === null || str === undefined) return "";
+                        const stringified = String(str);
+                        if (stringified.includes(",") || stringified.includes('"') || stringified.includes("\n")) {
+                            return `"${stringified.replace(/"/g, '""')}"`;
+                        }
+                        return stringified;
+                    };
+
+                    const row = [
+                        escapeCsv(proj.name),
+                        escapeCsv(proj.id),
+                        escapeCsv(t.taskName),
+                        escapeCsv(t.phase),
+                        escapeCsv(t.targetWeek),
+                        escapeCsv(t.requirement),
+                        escapeCsv(t.status),
+                        escapeCsv(t.actualAssigneeEmail),
+                        escapeCsv(startTime),
+                        escapeCsv(endTime),
+                        escapeCsv(remarksStr)
+                    ];
+
+                    csvContent += row.join(",") + "\n";
+                });
+            }
+
+            const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement("a");
+            link.setAttribute("href", url);
+            link.setAttribute("download", `mb_projects_export_${new Date().toISOString().split('T')[0]}.csv`);
+            link.style.visibility = 'hidden';
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+
+            exportCsvModal.classList.add("hidden");
+        } catch (error) {
+            console.error("Error exporting to CSV:", error);
+            alert("An error occurred while exporting. Check the console for details.");
+        } finally {
+            confirmExportCsvBtn.textContent = originalText;
+            confirmExportCsvBtn.disabled = false;
         }
     });
 }

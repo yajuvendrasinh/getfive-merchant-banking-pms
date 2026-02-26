@@ -68,6 +68,7 @@
                     <button id="add-user-btn">+ Add User</button>
                     <button id="add-project-btn">+ Add Project</button>
                     <button id="manage-projects-btn">Manage Projects</button>
+                    <button id="export-csv-btn">Export to CSV</button>
                 </div>
 
             </div>
@@ -355,6 +356,27 @@
             <div style="width: 100%; max-width: 800px; margin: 0 auto; height: 400px; position: relative;">
                 <canvas id="emp-performance-chart"></canvas>
             </div>
+        </div>
+    </div>
+
+    <!-- Export CSV Modal -->
+    <div id="export-csv-modal" class="modal hidden">
+        <div class="modal-content">
+            <span class="close-modal" id="close-export-csv-modal">&times;</span>
+            <h2>Export Projects to CSV</h2>
+
+            <div style="margin-bottom: 15px;">
+                <label style="font-weight: bold; cursor: pointer;">
+                    <input type="checkbox" id="export-select-all"> Select All Projects
+                </label>
+            </div>
+
+            <div id="export-projects-list"
+                style="max-height: 300px; overflow-y: auto; border: 1px solid #ddd; padding: 10px; margin-bottom: 15px; border-radius: 4px;">
+                <!-- Project checkboxes injected here -->
+            </div>
+
+            <button id="confirm-export-csv-btn" class="btn-primary" style="width: 100%;">Export as CSV</button>
         </div>
     </div>
 
