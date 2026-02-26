@@ -580,6 +580,11 @@ h2 {
     color: #27ae60;
 }
 
+.status-label.awaiting_approval {
+    color: #9b59b6;
+    /* Purple color for visibility */
+}
+
 /* Stacked Assignee & Status */
 .assignee-status-group {
     display: flex;
@@ -1001,6 +1006,16 @@ input:checked+.slider:before {
     background-color: #c0392b;
 }
 
+.btn-approve {
+    background-color: #27ae60;
+    /* Match start color */
+    color: white;
+}
+
+.btn-approve:hover {
+    background-color: #229954;
+}
+
 .btn-hold-small {
     background-color: #f39c12;
     color: white;
@@ -1008,4 +1023,82 @@ input:checked+.slider:before {
 
 .btn-hold-small:hover {
     background-color: #d35400;
+}
+
+/* =========================================
+   MULTI-SELECT DROPDOWN
+   ========================================= */
+
+.multi-select-container {
+    position: relative;
+    width: 100%;
+}
+
+.multi-select-header {
+    width: 100%;
+    padding: 8px;
+    box-sizing: border-box;
+    border: 1px solid #ccc;
+    border-radius: 4px;
+    font-size: 14px;
+    background-color: white;
+    cursor: pointer;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    min-height: 35px;
+}
+
+.multi-select-text {
+    flex-grow: 1;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    margin-right: 10px;
+    color: #333;
+}
+
+.multi-select-header:hover {
+    border-color: #999;
+}
+
+.multi-select-icon {
+    font-size: 12px;
+    color: #666;
+}
+
+.multi-select-dropdown {
+    position: absolute;
+    top: 100%;
+    left: 0;
+    right: 0;
+    background: white;
+    border: 1px solid #ccc;
+    border-top: none;
+    border-radius: 0 0 4px 4px;
+    max-height: 150px;
+    overflow-y: auto;
+    z-index: 1001;
+    box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+}
+
+.multi-select-option {
+    padding: 6px 10px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    border-bottom: 1px solid #f0f0f0;
+    font-size: 13px;
+}
+
+.multi-select-option:hover {
+    background-color: #e8f0fe;
+}
+
+.form-field .multi-select-container input[type="checkbox"] {
+    width: auto;
+    margin: 0;
+    padding: 0;
+    cursor: pointer;
 }

@@ -51,14 +51,22 @@ const saveProjectBtn = document.getElementById("save-project-btn");
 
 // Manage Projects Elements
 const manageProjectsBtn = document.getElementById("manage-projects-btn");
+const nextWeekTasksList = document.getElementById("next-week-tasks-list");
+const showNextWeekBtn = document.getElementById("show-next-week-btn");
 const manageProjectsView = document.getElementById("manage-projects-view");
 const activeProjectsList = document.getElementById("active-projects-list");
 const completedProjectsList = document.getElementById("completed-projects-list");
 const toggleCompletedProjectsBtn = document.getElementById("toggle-completed-projects-btn");
+const backToDashboardBtn = document.getElementById("back-to-dashboard-btn");
+
 
 let currentUser = null;
 let userData = null;
 let unsubscribeTasks = null;
+let activeTaskCard = null;
+let currentTimerInterval = null;
+let secondsElapsed = 0;
+let showNextWeekTasks = false; // For RM view
 
 // Hardcoded Master Admin email
 const MASTER_ADMIN_EMAIL = "yajuvendra.sinh@getfive.in";
@@ -144,55 +152,75 @@ googleLoginBtn.addEventListener("click", () => {
 
 async function loadUserData(uid) {
     try {
-        const userDocRef = db.collection("users").doc(uid);
-        const userSnap = await userDocRef.get();
         const isMasterAdmin = currentUser.email === MASTER_ADMIN_EMAIL;
+        const emailDocRef = db.collection("users").doc(currentUser.email);
+        const emailSnap = await emailDocRef.get();
 
-        if (userSnap.exists) {
-            userData = userSnap.data();
-            // Override role for Master Admin
+        if (emailSnap.exists) {
+            // User exists under their email (created by admin or previous login)
+            userData = emailSnap.data();
+
+            // Ensure the uid is stored inside the doc for reference if needed
+            if (userData.uid !== uid) {
+                userData.uid = uid;
+                await emailDocRef.update({ uid: uid });
+            }
+
             if (isMasterAdmin) {
                 userData.role = "master_admin";
-                await userDocRef.update({ role: "master_admin" });
+                await emailDocRef.update({ role: "master_admin" });
             }
             renderSidebar(currentUser, userData);
-            loadProjects(userData.assigned_projects);
-        } else {
-            // UID doc not found — check if a doc exists with email as the ID
-            // (created via the "Add User" modal)
-            const emailDocRef = db.collection("users").doc(currentUser.email);
-            const emailSnap = await emailDocRef.get();
+            loadProjects(userData.assigned_projects || []);
 
-            if (emailSnap.exists) {
-                // Found by email! Use this data and also save under UID for future logins
-                userData = emailSnap.data();
-                userData.uid = uid; // link the UID
+        } else {
+            // Check as a fallback if they were created under UID in old logic
+            const oldUidDocRef = db.collection("users").doc(uid);
+            const oldUidSnap = await oldUidDocRef.get();
+
+            if (oldUidSnap.exists) {
+                // Migrate the old UID document to the new Email document format
+                userData = oldUidSnap.data();
+                userData.uid = uid;
+
+                // Save it under the email key
+                await emailDocRef.set(userData);
+
+                // Delete the old duplicate doc
+                await oldUidDocRef.delete();
+                console.log(`Migrated legacy user profile for ${currentUser.email} to standard email key.`);
+
                 if (isMasterAdmin) {
                     userData.role = "master_admin";
+                    await emailDocRef.update({ role: "master_admin" });
                 }
-                // Save under UID so future logins work directly
-                await userDocRef.set(userData);
-                console.log(`User profile migrated from email-key to UID-key (${uid}).`);
+
                 renderSidebar(currentUser, userData);
                 loadProjects(userData.assigned_projects || []);
+
             } else if (isMasterAdmin) {
-                // Auto-create Master Admin profile
+                // Auto-create Master Admin profile on first login if it doesn't exist
                 userData = {
                     name: currentUser.displayName || "Master Admin",
                     email: MASTER_ADMIN_EMAIL,
                     role: "master_admin",
                     assigned_projects: [],
+                    uid: uid,
                     Assigned_Project: ""
                 };
-                await userDocRef.set(userData);
+                await emailDocRef.set(userData);
                 console.log("Master Admin profile created.");
                 renderSidebar(currentUser, userData);
                 loadProjects([]);
             } else {
-                // No profile found at all
+                // No profile found at all (e.g., unauthorized user logging in before admin grants access)
                 console.warn("User profile not found in 'users' collection.");
-                userName.textContent = currentUser.displayName;
-                userRoleDisplay.textContent = "Role: Unknown";
+                userName.textContent = currentUser.displayName || currentUser.email;
+                userRoleDisplay.textContent = "Role: Unauthorized";
+
+                // Display that they have no projects and are unauthorized
+                userData = { role: "Unknown", assigned_projects: [] };
+                renderSidebar(currentUser, userData);
             }
         }
     } catch (e) {
@@ -393,7 +421,6 @@ function loadProjectTasks(projectId) {
 
     // Read tasks from the project-specific tracker collection
     const trackerCollection = `${projectId}_tracker`;
-    const tasksRef = db.collection(trackerCollection);
 
     const isRM = userData.role === "RM" || userData.role === "admin" || userData.role === "master_admin";
     const showTeamFeed = isRM && teamFeedToggle.checked;
@@ -437,22 +464,25 @@ function loadProjectTasks(projectId) {
             ];
 
             for (const { field, label } of teamFields) {
-                const email = pData[field];
-                if (email && email.trim() !== "") {
-                    // Try to get the user's name
-                    let name = email;
-                    try {
-                        const userDoc = await db.collection("users").doc(email).get();
-                        if (userDoc.exists && userDoc.data().name) {
-                            name = userDoc.data().name;
-                        } else {
-                            const qSnap = await db.collection("users").where("email", "==", email).limit(1).get();
-                            if (!qSnap.empty && qSnap.docs[0].data().name) {
-                                name = qSnap.docs[0].data().name;
+                const emailStr = pData[field];
+                if (emailStr && emailStr.trim() !== "") {
+                    const emails = emailStr.split(",").map(e => e.trim()).filter(e => e !== "");
+                    for (const email of emails) {
+                        // Try to get the user's name
+                        let name = email;
+                        try {
+                            const userDoc = await db.collection("users").doc(email).get();
+                            if (userDoc.exists && userDoc.data().name) {
+                                name = userDoc.data().name;
+                            } else {
+                                const qSnap = await db.collection("users").where("email", "==", email).limit(1).get();
+                                if (!qSnap.empty && qSnap.docs[0].data().name) {
+                                    name = qSnap.docs[0].data().name;
+                                }
                             }
-                        }
-                    } catch (e) { /* use email as fallback */ }
-                    projectTeamCache.push({ role: label, name, email });
+                        } catch (e) { /* use email as fallback */ }
+                        projectTeamCache.push({ role: label, name, email });
+                    }
                 }
             }
         }
@@ -460,8 +490,34 @@ function loadProjectTasks(projectId) {
         const currentWeek = calculateCurrentWeek(projectStartDate);
         console.log(`DEBUG: Project ${projectId}: Start=${projectStartDate}, Current Week=${currentWeek}`);
 
+        // Build the query based on user role and state
+        let tasksQuery = db.collection(trackerCollection);
+
+        if (isRM) {
+            // RM/Admin logic
+            if (showNextWeekBtn) {
+                showNextWeekBtn.classList.remove("hidden");
+                // Update button text based on state
+                showNextWeekBtn.textContent = showNextWeekTasks ? "Hide Next Week Tasks" : "Show Next Week Tasks";
+            }
+
+            if (!showNextWeekTasks) {
+                // To minimize reads, don't fetch tasks far into the future unless requested
+                // Note: Firestore inequalities (<, <=) require an index if combined with other fields.
+                // We will fetch tasks up to next week to allow for proper caching and local filtering of the view.
+                tasksQuery = tasksQuery.where("targetWeek", "<=", currentWeek + 1);
+            }
+        } else {
+            // Standard Employee Logic (Query-level filtering)
+            // Fetch ONLY this user's tasks
+            tasksQuery = tasksQuery.where("actualAssigneeEmail", "==", userData.email);
+            if (showNextWeekBtn) {
+                showNextWeekBtn.classList.add("hidden");
+            }
+        }
+
         // Listen to tracker collection for real-time updates
-        unsubscribeTasks = tasksRef.onSnapshot((snapshot) => {
+        unsubscribeTasks = tasksQuery.onSnapshot((snapshot) => {
             const allTasks = [];
             snapshot.forEach((doc) => {
                 allTasks.push({ id: doc.id, ...doc.data() });
@@ -483,8 +539,11 @@ function loadProjectTasks(projectId) {
                 if (task.requirement === "not_applicable") return false; // Hidden from all views
                 if (task.status === "in_progress") return true;
                 if (task.status === "on_hold") return true; // Show On Hold too
-                if (task.status === "pending" && task.targetWeek <= currentWeek) return true;
-                if (task.status === "completed" && task.targetWeek <= currentWeek) return true;
+                if (task.status === "awaiting_approval") return true;
+
+                const maxVisibleWeek = showNextWeekTasks && isRM ? currentWeek + 1 : currentWeek;
+                if (task.status === "pending" && task.targetWeek <= maxVisibleWeek) return true;
+                if (task.status === "completed" && task.targetWeek <= maxVisibleWeek) return true;
                 return false;
             });
             console.log(`DEBUG: ${visibleTasks.length} tasks visible after week filtering.`);
@@ -563,10 +622,26 @@ teamFeedToggle.addEventListener("change", () => {
     }
 });
 
+if (showNextWeekBtn) {
+    showNextWeekBtn.addEventListener("click", () => {
+        showNextWeekTasks = !showNextWeekTasks;
+        showNextWeekBtn.textContent = showNextWeekTasks ? "Hide Next Week Tasks" : "Show Next Week Tasks";
+
+        if (showNextWeekTasks) {
+            nextWeekTasksList.classList.remove("hidden");
+        } else {
+            nextWeekTasksList.classList.add("hidden");
+        }
+
+        if (activeProjectSelect.value) loadProjectTasks(activeProjectSelect.value);
+    });
+}
+
 function renderTasks(tasks, currentWeek) {
     actionRequiredList.innerHTML = "";
     thisWeekList.innerHTML = "";
     completedTasksList.innerHTML = "";
+    if (nextWeekTasksList) nextWeekTasksList.innerHTML = "";
 
     tasks.forEach(task => {
         const card = createTaskCard(task);
@@ -577,6 +652,13 @@ function renderTasks(tasks, currentWeek) {
             isActionRequired = true;
         } else if (task.status === "pending" && task.targetWeek < currentWeek) {
             isActionRequired = true;
+        } else if (task.status === "awaiting_approval") {
+            const isAdmin = userData.role === "admin" || userData.role === "master_admin";
+            if (isAdmin) {
+                isActionRequired = true; // Needs admin approval
+            } else if (task.targetWeek < currentWeek) {
+                isActionRequired = true; // Still late and waiting
+            }
         }
 
         if (task.status === "completed") {
@@ -586,6 +668,11 @@ function renderTasks(tasks, currentWeek) {
         } else if (isActionRequired) {
             card.classList.add("priority");
             actionRequiredList.appendChild(card);
+        } else if (task.targetWeek > currentWeek) {
+            // It's a next week task
+            if (showNextWeekTasks) {
+                nextWeekTasksList.appendChild(card);
+            }
         } else {
             thisWeekList.appendChild(card);
         }
@@ -600,6 +687,9 @@ function renderTasks(tasks, currentWeek) {
     }
     if (showCompletedTasks && !completedTasksList.children.length) {
         completedTasksList.innerHTML = '<p style="color:#888; padding:10px;">No completed tasks found.</p>';
+    }
+    if (showNextWeekTasks && nextWeekTasksList && !nextWeekTasksList.children.length) {
+        nextWeekTasksList.innerHTML = '<p style="color:#888; padding:10px;">No tasks found for next week.</p>';
     }
 }
 
@@ -758,6 +848,9 @@ function getActionButton(task) {
 
     // Admin/Master Admin sees NO status buttons (only the requirement dropdown above if needed)
     if (userData.role === "admin" || userData.role === "master_admin") {
+        if (task.status === "awaiting_approval") {
+            return `<button class="btn-approve" data-action="approve">Approve</button>`;
+        }
         return "";
     }
 
@@ -788,8 +881,12 @@ async function handleTaskAction(task, action) {
             });
         } else if (action === "complete") {
             await taskRef.update({
-                status: "completed",
+                status: "awaiting_approval",
                 endTime: new Date()
+            });
+        } else if (action === "approve") {
+            await taskRef.update({
+                status: "completed"
             });
         } else if (action === "hold") {
             await taskRef.update({
@@ -837,32 +934,80 @@ manageTeamBtn.addEventListener("click", async () => {
         await fetchAllUsers();
 
         roles.forEach(({ key, label }) => {
-            const currentEmail = pData[`Project_${key}`] || "";
+            const currentEmailStr = pData[`Project_${key}`] || "";
+            const currentEmails = currentEmailStr.split(",").map(e => e.trim()).filter(e => e !== "");
+
             const div = document.createElement("div");
-            div.className = "team-role-input";
+            div.className = "team-role-input form-field";
 
-            // Build select with users filtered by role
-            const matches = allUsersCache.filter(u =>
-                u.role && u.role.toLowerCase() === key.toLowerCase()
-            );
-
-            let optionsHtml = `<option value="">-- Select ${label} --</option>`;
-            matches.forEach(u => {
-                const selected = u.email === currentEmail ? "selected" : "";
-                optionsHtml += `<option value="${u.email}" ${selected}>${u.name} (${u.email})</option>`;
-            });
-
-            // If current email not in matched users, still show it as selected
-            if (currentEmail && !matches.find(u => u.email === currentEmail)) {
-                optionsHtml += `<option value="${currentEmail}" selected>${currentEmail}</option>`;
+            if (key === "RM") {
+                // RM remains a single select
+                const matches = allUsersCache.filter(u => u.role && u.role.toLowerCase() === key.toLowerCase());
+                let optionsHtml = `<option value="">-- Select ${label} --</option>`;
+                matches.forEach(u => {
+                    const selected = u.email === currentEmailStr ? "selected" : "";
+                    optionsHtml += `<option value="${u.email}" ${selected}>${u.name} (${u.email})</option>`;
+                });
+                if (currentEmailStr && !matches.find(u => u.email === currentEmailStr)) {
+                    optionsHtml += `<option value="${currentEmailStr}" selected>${currentEmailStr}</option>`;
+                }
+                div.innerHTML = `<label>${label}:</label><select data-role="${key}">${optionsHtml}</select>`;
+            } else {
+                // Multi-select for others
+                const dropdownId = `manage-${key.toLowerCase()}-dropdown`;
+                const textId = `manage-${key.toLowerCase()}-text`;
+                div.innerHTML = `
+                    <label>${label}:</label>
+                    <div class="multi-select-container" data-role="${key}" id="manage-${key.toLowerCase()}-container">
+                        <div class="multi-select-header">
+                            <span class="multi-select-text" id="${textId}">-- Select ${label} --</span>
+                            <span class="multi-select-icon">&#9662;</span>
+                        </div>
+                        <div class="multi-select-dropdown hidden" id="${dropdownId}">
+                            <!-- Checkboxes injected here -->
+                        </div>
+                    </div>
+                `;
             }
-
-            div.innerHTML = `
-                <label>${label}:</label>
-                <select data-role="${key}">${optionsHtml}</select>
-            `;
             teamMappingForm.appendChild(div);
         });
+
+        // Populate the injected multi-selects and attach events
+        setTimeout(() => {
+            roles.forEach(({ key, label }) => {
+                if (key !== "RM") {
+                    const dropdownId = `manage-${key.toLowerCase()}-dropdown`;
+                    const textId = `manage-${key.toLowerCase()}-text`;
+
+                    populateMultiSelectDropdown(dropdownId, key, textId);
+
+                    // Pre-check existing values
+                    const currentEmailStr = pData[`Project_${key}`] || "";
+                    if (currentEmailStr) {
+                        const currentEmails = currentEmailStr.split(",").map(e => e.trim());
+                        const dropdown = document.getElementById(dropdownId);
+                        if (dropdown) {
+                            currentEmails.forEach(email => {
+                                const cb = dropdown.querySelector(`input[type="checkbox"][value="${email}"]`);
+                                if (cb) cb.checked = true;
+                            });
+                            updateMultiSelectText(dropdownId, textId, key);
+                        }
+                    }
+
+                    // Attach toggle listener to the newly injected header
+                    const container = document.getElementById(`manage-${key.toLowerCase()}-container`);
+                    if (container) {
+                        const header = container.querySelector(".multi-select-header");
+                        header.addEventListener("click", () => {
+                            const dropdown = document.getElementById(dropdownId);
+                            if (dropdown) dropdown.classList.toggle("hidden");
+                        });
+                    }
+                }
+            });
+        }, 0);
+
     } catch (e) {
         console.error("Error fetching project for team manage:", e);
     }
@@ -874,14 +1019,44 @@ closeModalSpan.addEventListener("click", () => {
 
 saveTeamBtn.addEventListener("click", async () => {
     const projId = activeProjectSelect.value;
-    const selects = teamMappingForm.querySelectorAll("select");
     const newTeamMap = {};
 
-    selects.forEach(select => {
-        if (select.value) newTeamMap[select.dataset.role] = select.value;
+    // RM
+    const rmSelect = teamMappingForm.querySelector("select[data-role='RM']");
+    if (rmSelect) newTeamMap["RM"] = rmSelect.value;
+
+    // Others (FDD, Sec, PC, AM)
+    ["FDD", "Sec", "PC", "AM"].forEach(roleKey => {
+        newTeamMap[roleKey] = getMultiSelectValues(`manage-${roleKey.toLowerCase()}-dropdown`);
     });
 
     try {
+        // --- Fetch current project to find differences in team ---
+        const pDoc = await db.collection("projects").doc(projId).get();
+        const existingData = pDoc.data() || {};
+
+        const oldEmailsString = [
+            existingData.Project_RM,
+            existingData.Project_FDD,
+            existingData.Project_Sec,
+            existingData.Project_PC,
+            existingData.Project_AM
+        ].filter(e => e && e.trim() !== "").join(",");
+        const oldTeamEmails = [...new Set(oldEmailsString.split(",").map(e => e.trim()).filter(e => e !== ""))];
+
+        const newEmailsString = [
+            newTeamMap["RM"],
+            newTeamMap["FDD"],
+            newTeamMap["Sec"],
+            newTeamMap["PC"],
+            newTeamMap["AM"]
+        ].filter(e => e && e.trim() !== "").join(",");
+        const newTeamEmails = [...new Set(newEmailsString.split(",").map(e => e.trim()).filter(e => e !== ""))];
+
+        const addedEmails = newTeamEmails.filter(email => !oldTeamEmails.includes(email));
+        const removedEmails = oldTeamEmails.filter(email => !newTeamEmails.includes(email));
+        // --------------------------------------------------------
+
         await db.collection("projects").doc(projId).update({
             Project_RM: newTeamMap["RM"] || "",
             Project_FDD: newTeamMap["FDD"] || "",
@@ -889,6 +1064,42 @@ saveTeamBtn.addEventListener("click", async () => {
             Project_PC: newTeamMap["PC"] || "",
             Project_AM: newTeamMap["AM"] || ""
         });
+
+        // Update assigned_projects in user records for newly added team members
+        for (const email of addedEmails) {
+            try {
+                const emailDocRef = db.collection("users").doc(email);
+                const emailDocSnap = await emailDocRef.get();
+                if (emailDocSnap.exists) {
+                    await emailDocRef.update({ assigned_projects: firebase.firestore.FieldValue.arrayUnion(projId) });
+                } else {
+                    const qs = await db.collection("users").where("email", "==", email).limit(1).get();
+                    if (!qs.empty) {
+                        await qs.docs[0].ref.update({ assigned_projects: firebase.firestore.FieldValue.arrayUnion(projId) });
+                    }
+                }
+            } catch (err) {
+                console.error(`Error adding project to user ${email}:`, err);
+            }
+        }
+
+        // Remove assigned_projects in user records for removed team members
+        for (const email of removedEmails) {
+            try {
+                const emailDocRef = db.collection("users").doc(email);
+                const emailDocSnap = await emailDocRef.get();
+                if (emailDocSnap.exists) {
+                    await emailDocRef.update({ assigned_projects: firebase.firestore.FieldValue.arrayRemove(projId) });
+                } else {
+                    const qs = await db.collection("users").where("email", "==", email).limit(1).get();
+                    if (!qs.empty) {
+                        await qs.docs[0].ref.update({ assigned_projects: firebase.firestore.FieldValue.arrayRemove(projId) });
+                    }
+                }
+            } catch (err) {
+                console.error(`Error removing project from user ${email}:`, err);
+            }
+        }
 
         await updateProjectTasksAssignees(projId, newTeamMap);
         manageTeamModal.classList.add("hidden");
@@ -973,7 +1184,6 @@ saveUserBtn.addEventListener("click", async () => {
             email: email,
             role: role,
             assigned_projects: assignedProject ? [assignedProject] : [],
-            Assigned_Project: assignedProject || "",
             createdAt: new Date(),
             createdBy: currentUser.email
         };
@@ -1069,6 +1279,93 @@ function populateRoleDropdown(selectId, role) {
 }
 
 /**
+ * Populate a custom multi-select dropdown with users of a specific role
+ */
+function populateMultiSelectDropdown(dropdownId, role, textId) {
+    const dropdown = document.getElementById(dropdownId);
+    if (!dropdown) return;
+    dropdown.innerHTML = ""; // Clear existing options
+
+    const matches = allUsersCache.filter(u =>
+        u.role && u.role.toLowerCase() === role.toLowerCase()
+    );
+
+    matches.forEach(u => {
+        const opt = document.createElement("div");
+        opt.className = "multi-select-option";
+
+        const checkbox = document.createElement("input");
+        checkbox.type = "checkbox";
+        checkbox.value = u.email;
+        checkbox.id = `${dropdownId}-opt-${u.email.replace(/[@.]/g, '-')}`;
+
+        const label = document.createElement("label");
+        label.htmlFor = checkbox.id;
+        label.textContent = `${u.name} (${u.email})`;
+        label.style.cursor = "pointer";
+        label.style.flexGrow = "1";
+        label.style.margin = "0";
+
+        // Update text when selection changes
+        checkbox.addEventListener("change", () => updateMultiSelectText(dropdownId, textId, role));
+
+        opt.appendChild(checkbox);
+        opt.appendChild(label);
+        dropdown.appendChild(opt);
+    });
+
+    // Reset text
+    updateMultiSelectText(dropdownId, textId, role);
+}
+
+function updateMultiSelectText(dropdownId, textId, role) {
+    const dropdown = document.getElementById(dropdownId);
+    const textSpan = document.getElementById(textId);
+    if (!dropdown || !textSpan) return;
+
+    const checked = dropdown.querySelectorAll("input[type='checkbox']:checked");
+
+    if (checked.length === 0) {
+        textSpan.textContent = `-- Select ${role} --`;
+    } else {
+        const names = Array.from(checked).map(cb => {
+            const label = cb.nextSibling;
+            const fullText = label.textContent;
+            return fullText.split(" (")[0];
+        });
+        textSpan.textContent = names.join(", ");
+    }
+}
+
+// Event listeners for multi-select dropdown toggling (Required due to Manifest V3 CSP blocking inline onclick)
+document.querySelectorAll(".multi-select-header").forEach(header => {
+    header.addEventListener("click", (e) => {
+        const container = e.currentTarget.closest(".multi-select-container");
+        const dropdown = container.querySelector(".multi-select-dropdown");
+        if (dropdown) {
+            dropdown.classList.toggle("hidden");
+        }
+    });
+});
+
+function getMultiSelectValues(dropdownId) {
+    const dropdown = document.getElementById(dropdownId);
+    if (!dropdown) return "";
+    const checked = dropdown.querySelectorAll("input[type='checkbox']:checked");
+    return Array.from(checked).map(cb => cb.value).join(",");
+}
+
+// Close multi-selects when clicking outside
+document.addEventListener("click", (e) => {
+    const isMultiSelectClick = e.target.closest(".multi-select-container");
+    if (!isMultiSelectClick) {
+        document.querySelectorAll(".multi-select-dropdown").forEach(dropdown => {
+            dropdown.classList.add("hidden");
+        });
+    }
+});
+
+/**
  * Set up autocomplete on an input field using the users cache
  */
 function setupAutocomplete(inputId, suggestionsId) {
@@ -1133,10 +1430,10 @@ addProjectBtn.addEventListener("click", async () => {
     // Fetch users and populate role dropdowns
     await fetchAllUsers();
     populateRoleDropdown("proj-rm", "RM");
-    populateRoleDropdown("proj-fdd", "FDD");
-    populateRoleDropdown("proj-sec", "Sec");
-    populateRoleDropdown("proj-pc", "PC");
-    populateRoleDropdown("proj-am", "AM");
+    populateMultiSelectDropdown("proj-fdd-dropdown", "FDD", "proj-fdd-text");
+    populateMultiSelectDropdown("proj-sec-dropdown", "Sec", "proj-sec-text");
+    populateMultiSelectDropdown("proj-pc-dropdown", "PC", "proj-pc-text");
+    populateMultiSelectDropdown("proj-am-dropdown", "AM", "proj-am-text");
 
     // Set up autocomplete for additional members
     setupAutocomplete("proj-add1", "proj-add1-suggestions");
@@ -1191,10 +1488,10 @@ saveProjectBtn.addEventListener("click", async () => {
             Start_Date: startDate ? new Date(startDate + "T00:00:00") : "",
             Project_Status: projectStatus,
             Project_RM: document.getElementById("proj-rm").value,
-            Project_FDD: document.getElementById("proj-fdd").value,
-            Project_Sec: document.getElementById("proj-sec").value,
-            Project_PC: document.getElementById("proj-pc").value,
-            Project_AM: document.getElementById("proj-am").value,
+            Project_FDD: getMultiSelectValues("proj-fdd-dropdown"),
+            Project_Sec: getMultiSelectValues("proj-sec-dropdown"),
+            Project_PC: getMultiSelectValues("proj-pc-dropdown"),
+            Project_AM: getMultiSelectValues("proj-am-dropdown"),
             Project_Additional_mem_1: document.getElementById("proj-add1").value.trim(),
             Project_Additional_mem_2: document.getElementById("proj-add2").value.trim(),
             Project_Additional_mem_3: document.getElementById("proj-add3").value.trim(),
@@ -1207,7 +1504,8 @@ saveProjectBtn.addEventListener("click", async () => {
 
         // Step 2.5: Update assigned_projects for all team members
         console.log("Step 2.5: Updating team members' assigned_projects...");
-        const teamEmails = [
+        // Expanded to include split emails for multi-select combinations
+        const allEmailsString = [
             projectData.Project_RM,
             projectData.Project_FDD,
             projectData.Project_Sec,
@@ -1216,7 +1514,9 @@ saveProjectBtn.addEventListener("click", async () => {
             projectData.Project_Additional_mem_1,
             projectData.Project_Additional_mem_2,
             projectData.Project_Additional_mem_3
-        ].filter(email => email && email.trim() !== "");
+        ].filter(email => email && email.trim() !== "").join(",");
+
+        const teamEmails = allEmailsString.split(",").map(e => e.trim()).filter(e => e !== "");
 
         for (const email of teamEmails) {
             try {
@@ -1273,22 +1573,23 @@ saveProjectBtn.addEventListener("click", async () => {
 
         masterSnap.forEach(doc => {
             const templateData = doc.data();
-            // Calculate Deadline based on Week (e.g., "W5" -> StartDate + 5 weeks)
-            let deadlineDate = null;
-            // Support multiple field names: targetWeek (Number), Week (String), week (String)
-            const weekVal = templateData.targetWeek || templateData.Week || templateData.week;
 
-            if (projectData.startDate && weekVal) {
-                const weekNum = getWeekNumber(weekVal);
-                if (weekNum > 0) {
-                    const daysToAdd = (weekNum * 7) - 1; // End of week (Sunday)
-                    const d = new Date(projectData.startDate);
-                    d.setDate(d.getDate() + daysToAdd);
-                    d.setHours(23, 59, 59, 999); // End of the day
-                    deadlineDate = d;
-                } else {
-                }
-            } else {
+            // Calculate Deadline based on Week (e.g., targetWeek = 1 -> Start Date + 6 days = Day 7)
+            let deadlineDate = null;
+            const weekNum = templateData.targetWeek;
+
+            if (projectData.Start_Date && typeof weekNum === "number" && weekNum > 0) {
+                // Parse the Timestamp into a JavaScript Date object
+                const startDate = projectData.Start_Date.toDate ? projectData.Start_Date.toDate() : new Date(projectData.Start_Date);
+
+                // End of week calculation: (Week * 7) - 1 days after start date
+                const daysToAdd = (weekNum * 7) - 1;
+
+                const d = new Date(startDate);
+                d.setDate(d.getDate() + daysToAdd);
+                d.setHours(23, 59, 59, 999); // End of the day
+
+                deadlineDate = d;
             }
 
             const trackerDocRef = db.collection(trackerCollectionName).doc(doc.id);
@@ -1298,7 +1599,7 @@ saveProjectBtn.addEventListener("click", async () => {
                 status: "pending",
                 startTime: null,
                 endTime: null,
-                deadline: deadlineDate,
+                deadline: deadlineDate, // Correctly calculated deadline
                 remarks: [],           // Initialize remarks as empty array
                 requirement: "",       // RM will classify: applicable / not_applicable / already_completed
                 actualAssigneeEmail: templateData.assigneeRole
@@ -1485,20 +1786,25 @@ async function loadAggregateEmployeeData() {
                     ];
 
                     for (const { field, label } of teamFields) {
-                        const email = pData[field];
-                        if (email && email.trim() !== "" && !uniqueEmails.has(email)) {
-                            uniqueEmails.add(email);
-                            let name = email;
-                            try {
-                                const userDoc = await db.collection("users").doc(email).get();
-                                if (userDoc.exists && userDoc.data().name) name = userDoc.data().name;
-                                else {
-                                    const qSnap = await db.collection("users").where("email", "==", email).limit(1).get();
-                                    if (!qSnap.empty && qSnap.docs[0].data().name) name = qSnap.docs[0].data().name;
-                                }
-                            } catch (e) { }
+                        const emailField = pData[field];
+                        if (emailField && emailField.trim() !== "") {
+                            const emails = emailField.split(",").map(e => e.trim()).filter(e => e !== "");
+                            for (const email of emails) {
+                                if (email && !uniqueEmails.has(email)) {
+                                    uniqueEmails.add(email);
+                                    let name = email;
+                                    try {
+                                        const userDoc = await db.collection("users").doc(email).get();
+                                        if (userDoc.exists && userDoc.data().name) name = userDoc.data().name;
+                                        else {
+                                            const qSnap = await db.collection("users").where("email", "==", email).limit(1).get();
+                                            if (!qSnap.empty && qSnap.docs[0].data().name) name = qSnap.docs[0].data().name;
+                                        }
+                                    } catch (e) { }
 
-                            projectTeamCache.push({ role: label, name, email });
+                                    projectTeamCache.push({ role: label, name, email });
+                                }
+                            }
                         }
                     }
                 }
@@ -2170,6 +2476,20 @@ if (manageProjectsBtn) {
         if (dashboardToggle) dashboardToggle.checked = false;
 
         renderManageProjectsView();
+    });
+}
+
+if (backToDashboardBtn) {
+    backToDashboardBtn.addEventListener("click", () => {
+        manageProjectsView.classList.add("hidden");
+        if (actionSection) actionSection.classList.remove("hidden");
+        if (weekSection) weekSection.classList.remove("hidden");
+        if (completedSection) completedSection.classList.remove("hidden");
+
+        // Refresh project list just in case
+        if (activeProjectSelect && activeProjectSelect.value) {
+            loadProjectTasks(activeProjectSelect.value);
+        }
     });
 }
 

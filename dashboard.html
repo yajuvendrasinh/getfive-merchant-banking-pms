@@ -122,17 +122,24 @@
             </section>
 
             <div class="completed-tasks-container">
-                <button id="toggle-completed-btn" class="secondary-btn">Show Completed Tasks</button>
+                <div class="extra-task-toggles" style="display: flex; gap: 10px; margin-bottom: 15px;">
+                    <button id="toggle-completed-btn" class="secondary-btn">Show Completed Tasks</button>
+                    <button id="show-next-week-btn" class="secondary-btn hidden">Show Next Week Tasks</button>
+                </div>
                 <div id="completed-tasks-list" class="task-list hidden">
                     <!-- Completed tasks injected here -->
+                </div>
+                <div id="next-week-tasks-list" class="task-list hidden">
+                    <!-- Next week tasks injected here -->
                 </div>
             </div>
 
             <!-- Manage Projects View Container -->
             <div id="manage-projects-view" class="hidden" style="padding: 20px;">
                 <div class="dashboard-header"
-                    style="border-bottom: 2px solid #ecf0f1; padding-bottom: 15px; margin-bottom: 20px;">
+                    style="border-bottom: 2px solid #ecf0f1; padding-bottom: 15px; margin-bottom: 20px; display: flex; justify-content: space-between; align-items: center;">
                     <h2>Manage Projects</h2>
+                    <button id="back-to-dashboard-btn" class="secondary-btn">← Back to Dashboard</button>
                 </div>
 
                 <div id="active-projects-list">
@@ -223,7 +230,6 @@
                         <select id="proj-status">
                             <option value="active">Active</option>
                             <option value="on_hold">On Hold</option>
-                            <option value="completed">Completed</option>
                         </select>
                     </div>
                 </div>
@@ -239,31 +245,55 @@
                     </div>
                     <div class="form-field">
                         <label for="proj-fdd">FDD</label>
-                        <select id="proj-fdd">
-                            <option value="">-- Select FDD --</option>
-                        </select>
+                        <div class="multi-select-container" id="proj-fdd-container">
+                            <div class="multi-select-header">
+                                <span class="multi-select-text" id="proj-fdd-text">-- Select FDD --</span>
+                                <span class="multi-select-icon">&#9662;</span>
+                            </div>
+                            <div class="multi-select-dropdown hidden" id="proj-fdd-dropdown">
+                                <!-- Checkboxes injected here -->
+                            </div>
+                        </div>
                     </div>
                 </div>
                 <div class="form-row">
                     <div class="form-field">
                         <label for="proj-sec">Sec</label>
-                        <select id="proj-sec">
-                            <option value="">-- Select Sec --</option>
-                        </select>
+                        <div class="multi-select-container" id="proj-sec-container">
+                            <div class="multi-select-header">
+                                <span class="multi-select-text" id="proj-sec-text">-- Select Sec --</span>
+                                <span class="multi-select-icon">&#9662;</span>
+                            </div>
+                            <div class="multi-select-dropdown hidden" id="proj-sec-dropdown">
+                                <!-- Checkboxes injected here -->
+                            </div>
+                        </div>
                     </div>
                     <div class="form-field">
                         <label for="proj-pc">PC</label>
-                        <select id="proj-pc">
-                            <option value="">-- Select PC --</option>
-                        </select>
+                        <div class="multi-select-container" id="proj-pc-container">
+                            <div class="multi-select-header">
+                                <span class="multi-select-text" id="proj-pc-text">-- Select PC --</span>
+                                <span class="multi-select-icon">&#9662;</span>
+                            </div>
+                            <div class="multi-select-dropdown hidden" id="proj-pc-dropdown">
+                                <!-- Checkboxes injected here -->
+                            </div>
+                        </div>
                     </div>
                 </div>
                 <div class="form-row">
                     <div class="form-field">
                         <label for="proj-am">AM</label>
-                        <select id="proj-am">
-                            <option value="">-- Select AM --</option>
-                        </select>
+                        <div class="multi-select-container" id="proj-am-container">
+                            <div class="multi-select-header">
+                                <span class="multi-select-text" id="proj-am-text">-- Select AM --</span>
+                                <span class="multi-select-icon">&#9662;</span>
+                            </div>
+                            <div class="multi-select-dropdown hidden" id="proj-am-dropdown">
+                                <!-- Checkboxes injected here -->
+                            </div>
+                        </div>
                     </div>
                     <div class="form-field"></div>
                 </div>

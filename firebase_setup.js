@@ -21,6 +21,18 @@ if (!firebase.apps.length) {
 // Since we switched to non-modules for compat simplicity:
 const auth = firebase.auth();
 const db = firebase.firestore();
+
+// Enable offline persistence
+db.enablePersistence({
+    synchronizeTabs: true // Allows multiple extension popups/tabs to persist together
+}).catch((err) => {
+    if (err.code == 'failed-precondition') {
+        console.warn("Multiple tabs open, persistence can only be enabled in one tab at a a time.");
+    } else if (err.code == 'unimplemented') {
+        console.warn("The current browser does not support all of the features required to enable persistence");
+    }
+});
+
 const functions = firebase.functions ? firebase.functions() : null; // Functions compatlib not included yet, added check
 const provider = new firebase.auth.GoogleAuthProvider();
 

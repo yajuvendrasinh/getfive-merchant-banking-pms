@@ -195,7 +195,8 @@ async function main() {
             actualAssigneeEmail: fields[7] || "",
             status: "pending",
             startTime: null,
-            endTime: null
+            endTime: null,
+            deadline: null
         }));
 
     console.log(`Prepared ${tasks.length} task documents for upload.`);
