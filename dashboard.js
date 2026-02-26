@@ -49,6 +49,13 @@ const addProjectModal = document.getElementById("add-project-modal");
 const closeAddProjectModal = document.getElementById("close-add-project-modal");
 const saveProjectBtn = document.getElementById("save-project-btn");
 
+// Manage Projects Elements
+const manageProjectsBtn = document.getElementById("manage-projects-btn");
+const manageProjectsView = document.getElementById("manage-projects-view");
+const activeProjectsList = document.getElementById("active-projects-list");
+const completedProjectsList = document.getElementById("completed-projects-list");
+const toggleCompletedProjectsBtn = document.getElementById("toggle-completed-projects-btn");
+
 let currentUser = null;
 let userData = null;
 let unsubscribeTasks = null;
@@ -398,11 +405,22 @@ function loadProjectTasks(projectId) {
 
         if (projDoc.exists) {
             const pData = projDoc.data();
-            // Handle both string date and Firestore Timestamp
-            if (pData.startDate && pData.startDate.toDate) {
-                projectStartDate = pData.startDate.toDate();
-            } else if (pData.Start_Date) {
-                projectStartDate = new Date(pData.Start_Date);
+            // Standardized date field parsing (handling multiple legacy formats)
+            if (pData.Start_Date) {
+                if (typeof pData.Start_Date === "string") {
+                    if (pData.Start_Date.startsWith("Timestamp(seconds=")) {
+                        const match = pData.Start_Date.match(/seconds=(\d+)/);
+                        if (match && match[1]) {
+                            projectStartDate = new Date(parseInt(match[1]) * 1000);
+                        }
+                    } else {
+                        projectStartDate = new Date(pData.Start_Date);
+                    }
+                } else if (pData.Start_Date.toDate) {
+                    projectStartDate = pData.Start_Date.toDate();
+                } else if (typeof pData.Start_Date === "object" && pData.Start_Date.seconds) {
+                    projectStartDate = new Date(pData.Start_Date.seconds * 1000);
+                }
             }
 
             // Build team cache for assign mode dropdowns
@@ -1138,8 +1156,8 @@ saveProjectBtn.addEventListener("click", async () => {
     const startDate = document.getElementById("proj-start-date").value;
     const projectStatus = document.getElementById("proj-status").value;
 
-    if (!projectId || !projectName) {
-        alert("Project Name is required.");
+    if (!projectId || !projectName || !startDate) {
+        alert("Project Name and Start Date are required.");
         return;
     }
 
@@ -1170,12 +1188,8 @@ saveProjectBtn.addEventListener("click", async () => {
         const projectData = {
             Project_ID: projectId,
             Project_Name: projectName,
-            Project_Name: projectName,
-            projectName: projectName,
-            Start_Date: startDate || "",
-            startDate: startDate ? new Date(startDate) : null,
+            Start_Date: startDate ? new Date(startDate + "T00:00:00") : "",
             Project_Status: projectStatus,
-            status: projectStatus,
             Project_RM: document.getElementById("proj-rm").value,
             Project_FDD: document.getElementById("proj-fdd").value,
             Project_Sec: document.getElementById("proj-sec").value,
@@ -1371,8 +1385,9 @@ if (dashboardToggle) {
         updateDashboardControls();
 
         if (isDashboard) {
-            // Show Dashboard, Hide Tasks
+            // Show Dashboard, Hide Tasks & Manage Projects
             dashboardView.classList.remove("hidden");
+            if (manageProjectsView) manageProjectsView.classList.add("hidden");
             if (actionSection) actionSection.classList.add("hidden");
             if (weekSection) weekSection.classList.add("hidden");
             if (completedSection) completedSection.classList.add("hidden");
@@ -1388,8 +1403,9 @@ if (dashboardToggle) {
                 else renderDashboard();
             }
         } else {
-            // Show Tasks, Hide Dashboard
+            // Show Tasks, Hide Dashboard & Manage Projects
             dashboardView.classList.add("hidden");
+            if (manageProjectsView) manageProjectsView.classList.add("hidden");
             if (actionSection) actionSection.classList.remove("hidden");
             if (weekSection) weekSection.classList.remove("hidden");
             if (completedSection) completedSection.classList.remove("hidden");
@@ -2135,4 +2151,286 @@ async function setRequirement(task, value) {
         console.error("Error setting requirement:", err);
         alert("Failed to set requirement: " + err.message);
     }
+}
+
+// ==========================================
+// MANAGE PROJECTS LOGIC
+// ==========================================
+
+if (manageProjectsBtn) {
+    manageProjectsBtn.addEventListener("click", () => {
+        // Toggle view
+        manageProjectsView.classList.remove("hidden");
+        dashboardView.classList.add("hidden");
+        if (actionSection) actionSection.classList.add("hidden");
+        if (weekSection) weekSection.classList.add("hidden");
+        if (completedSection) completedSection.classList.add("hidden");
+
+        // Uncheck dashboard switch
+        if (dashboardToggle) dashboardToggle.checked = false;
+
+        renderManageProjectsView();
+    });
+}
+
+if (toggleCompletedProjectsBtn) {
+    toggleCompletedProjectsBtn.addEventListener("click", () => {
+        const isHidden = completedProjectsList.classList.contains("hidden");
+        if (isHidden) {
+            completedProjectsList.classList.remove("hidden");
+            toggleCompletedProjectsBtn.textContent = "Hide Completed Projects";
+        } else {
+            completedProjectsList.classList.add("hidden");
+            toggleCompletedProjectsBtn.textContent = "Show Completed Projects (Last 30 Days)";
+        }
+    });
+}
+
+async function renderManageProjectsView() {
+    activeProjectsList.innerHTML = '<p style="padding:15px;color:#7f8c8d;">Loading projects...</p>';
+    completedProjectsList.innerHTML = '<p style="padding:15px;color:#7f8c8d;">Loading completed projects...</p>';
+
+    try {
+        const projectsSnap = await db.collection("projects").get();
+        if (projectsSnap.empty) {
+            activeProjectsList.innerHTML = '<p style="padding:15px;">No projects found.</p>';
+            completedProjectsList.innerHTML = '<p style="padding:15px;">No completed projects found.</p>';
+            return;
+        }
+
+        const now = new Date();
+        const thirtyDaysMs = 30 * 24 * 60 * 60 * 1000;
+
+        const activeProjects = [];
+        const completedProjects = [];
+
+        for (const doc of projectsSnap.docs) {
+            const p = doc.data();
+            p.id = doc.id;
+
+            // Standardize active if status not set
+            const status = p.Project_Status || "active";
+
+            if (status === "completed") {
+                // Filter by 30 days if completionTime is present
+                let isValidCompleted = true;
+                if (p.completionTime) {
+                    const ct = p.completionTime.toDate ? p.completionTime.toDate() : new Date(p.completionTime);
+                    if (now - ct > thirtyDaysMs) {
+                        isValidCompleted = false;
+                    }
+                }
+                if (isValidCompleted) completedProjects.push(p);
+            } else {
+                activeProjects.push(p);
+            }
+        }
+
+        // Sort both lists by Start Date descending
+        const sortDesc = (a, b) => {
+            const da = a.Start_Date ? new Date(a.Start_Date).getTime() : 0;
+            const db = b.Start_Date ? new Date(b.Start_Date).getTime() : 0;
+            return db - da; // newest first
+        };
+        activeProjects.sort(sortDesc);
+        completedProjects.sort(sortDesc);
+
+        // Render Active/On Hold
+        if (activeProjects.length > 0) {
+            let html = `<table>
+                <thead>
+                    <tr>
+                        <th>ID</th>
+                        <th>Project Name</th>
+                        <th>Start Date</th>
+                        <th title="Excludes 'Not Applicable' tasks">Total Tasks</th>
+                        <th title="Excludes 'Not Applicable' tasks">Completed Tasks</th>
+                        <th title="Excludes 'Not Applicable' tasks">Pending Tasks</th>
+                        <th>Status</th>
+                        <th>Actions</th>
+                    </tr>
+                </thead>
+                <tbody>`;
+
+            // Fetch tracker stats
+            const rowPromises = activeProjects.map(p => generateProjectRowHtml(p));
+            const rows = await Promise.all(rowPromises);
+            html += rows.join("") + "</tbody></table>";
+            activeProjectsList.innerHTML = html;
+        } else {
+            activeProjectsList.innerHTML = '<p style="padding:15px;color:#7f8c8d;">No active projects.</p>';
+        }
+
+        // Render Completed
+        if (completedProjects.length > 0) {
+            let html = `<table>
+                <thead>
+                    <tr>
+                        <th>ID</th>
+                        <th>Project Name</th>
+                        <th>Completion Date</th>
+                        <th title="Excludes 'Not Applicable' tasks">Total</th>
+                        <th title="Excludes 'Not Applicable' tasks">Completed</th>
+                        <th>Status</th>
+                    </tr>
+                </thead>
+                <tbody>`;
+
+            const rowPromises = completedProjects.map(p => generateProjectRowHtml(p, true));
+            const rows = await Promise.all(rowPromises);
+            html += rows.join("") + "</tbody></table>";
+            completedProjectsList.innerHTML = html;
+        } else {
+            completedProjectsList.innerHTML = '<p style="padding:15px;color:#7f8c8d;">No completed projects in the last 30 days.</p>';
+        }
+
+        // Bind Action Buttons
+        document.querySelectorAll(".mp-action-btn").forEach(btn => {
+            btn.addEventListener("click", async (e) => {
+                const action = e.target.getAttribute("data-action");
+                const pId = e.target.getAttribute("data-id");
+
+                try {
+                    const projRef = db.collection("projects").doc(pId);
+
+                    if (action === "hold") {
+                        e.target.disabled = true;
+                        e.target.textContent = "Holding...";
+                        await projRef.update({ Project_Status: "on_hold" });
+                        renderManageProjectsView(); // refresh
+                    } else if (action === "start") {
+                        e.target.disabled = true;
+                        e.target.textContent = "Starting...";
+                        await projRef.update({ Project_Status: "active" });
+                        renderManageProjectsView(); // refresh
+                    } else if (action === "complete") {
+                        if (confirm(`Are you sure you want to mark project ${pId} as Complete?\nIt will be moved to the completed container.`)) {
+                            e.target.disabled = true;
+                            e.target.textContent = "Completing...";
+                            await projRef.update({
+                                Project_Status: "completed",
+                                completionTime: new Date()
+                            });
+                            renderManageProjectsView(); // refresh
+                            // Refresh assigned dropdowns so completed drops out
+                            loadProjects(userData.assigned_projects);
+                        }
+                    }
+                } catch (err) {
+                    console.error("Error updating project status:", err);
+                    alert("Error updating project status.");
+                    if (e.target) e.target.disabled = false;
+                }
+            });
+        });
+
+    } catch (err) {
+        console.error("Error loading manage projects:", err);
+        activeProjectsList.innerHTML = '<p style="padding:15px;color:#e74c3c;">Error loading projects data.</p>';
+        completedProjectsList.innerHTML = '<p style="padding:15px;color:#e74c3c;">Error loading completed projects data.</p>';
+    }
+}
+
+// Helper to format Date objects as dd-mmm-yyyy
+function formatAsDDMMMYYYY(d) {
+    if (!d || isNaN(d.getTime())) return "Invalid Date";
+    const dd = String(d.getDate()).padStart(2, '0');
+    const mmm = d.toLocaleString('en-US', { month: 'short' });
+    const yyyy = d.getFullYear();
+    return `${dd}-${mmm}-${yyyy}`;
+}
+
+async function generateProjectRowHtml(project, isCompletedView = false) {
+    const pId = project.id;
+    const trackerCollection = `${pId}_tracker`;
+
+    let total = 0, completed = 0, pending = 0;
+    try {
+        const snap = await db.collection(trackerCollection).get();
+        snap.forEach(doc => {
+            const data = doc.data();
+            // Ignore not_applicable just like Dashboard KPIs
+            if (data.requirement === "not_applicable") return;
+            total++;
+            if (data.status === "completed") completed++;
+            else if (data.status === "pending") pending++;
+        });
+    } catch (err) {
+        console.error("Error fetching tracker for", pId, err);
+    }
+
+    // Formatting date
+    let dateStr = "N/A";
+    if (isCompletedView && project.completionTime) {
+        const d = project.completionTime.toDate ? project.completionTime.toDate() : new Date(project.completionTime);
+        dateStr = formatAsDDMMMYYYY(d);
+    } else if (project.Start_Date) {
+        // Handle various legacy representations of Start_Date
+        if (typeof project.Start_Date === "string") {
+            if (project.Start_Date.startsWith("Timestamp(seconds=")) {
+                // Parse literal string e.g. "Timestamp(seconds=1770575400, nanoseconds=727000000)"
+                const match = project.Start_Date.match(/seconds=(\d+)/);
+                if (match && match[1]) {
+                    dateStr = formatAsDDMMMYYYY(new Date(parseInt(match[1]) * 1000));
+                } else {
+                    dateStr = "Invalid Date";
+                }
+            } else {
+                // Normal "YYYY-MM-DD" string or other format, parse into Date
+                const d = new Date(project.Start_Date);
+                if (!isNaN(d.getTime())) {
+                    dateStr = formatAsDDMMMYYYY(d);
+                } else {
+                    dateStr = project.Start_Date; // fallback
+                }
+            }
+        } else if (project.Start_Date.toDate) {
+            dateStr = formatAsDDMMMYYYY(project.Start_Date.toDate());
+        } else if (typeof project.Start_Date === "object" && project.Start_Date.seconds) {
+            dateStr = formatAsDDMMMYYYY(new Date(project.Start_Date.seconds * 1000));
+        } else {
+            dateStr = "Unknown Format";
+        }
+    }
+
+    const status = project.Project_Status || "active";
+
+    if (isCompletedView) {
+        return `
+            <tr>
+                <td style="font-weight:bold;">${pId}</td>
+                <td>${project.Project_Name || project.projectName || "-"}</td>
+                <td>${dateStr}</td>
+                <td>${total}</td>
+                <td style="color:#27ae60;font-weight:bold;">${completed}</td>
+                <td><span class="task-meta" style="background:#ecf0f1; border: 1px solid #ddd; color: #555;">Completed</span></td>
+            </tr>
+        `;
+    }
+
+    let statusHtml = "";
+    if (status === "active") statusHtml = `<span class="task-meta" style="background:#e8f4f8; color:#3498db; border: 1px solid #bde0fe; font-weight:bold; padding: 4px 8px;">Active</span>`;
+    else if (status === "on_hold") statusHtml = `<span class="task-meta" style="background:#fcf3cf; color:#d35400; border: 1px solid #f9e79f; font-weight:bold; padding: 4px 8px;">On Hold</span>`;
+
+    let actionsHtml = `<div class="manage-btn-group">`;
+    if (status === "active") {
+        actionsHtml += `<button class="btn-small btn-hold-small mp-action-btn" data-action="hold" data-id="${pId}">Hold</button>
+                        <button class="btn-small btn-complete mp-action-btn" data-action="complete" data-id="${pId}">Complete</button>`;
+    } else if (status === "on_hold") {
+        actionsHtml += `<button class="btn-small btn-start mp-action-btn" data-action="start" data-id="${pId}">Start</button>`;
+    }
+    actionsHtml += `</div>`;
+
+    return `
+        <tr>
+            <td style="font-weight:bold;">${pId}</td>
+            <td>${project.Project_Name || "-"}</td>
+            <td>${dateStr}</td>
+            <td>${total}</td>
+            <td style="color:#27ae60;font-weight:bold;">${completed}</td>
+            <td style="color:#f39c12;font-weight:bold;">${pending}</td>
+            <td>${statusHtml}</td>
+            <td>${actionsHtml}</td>
+        </tr>
+    `;
 }

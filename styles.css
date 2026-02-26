@@ -937,3 +937,75 @@ input:checked+.slider:before {
     border-color: #6c3483;
     box-shadow: 0 0 0 3px rgba(142, 68, 173, 0.15);
 }
+
+/* =========================================
+   MANAGE PROJECTS STYLES
+   ========================================= */
+
+#manage-projects-view table {
+    width: 100%;
+    border-collapse: collapse;
+    background: white;
+    border-radius: 8px;
+    overflow: hidden;
+    box-shadow: 0 2px 5px rgba(0, 0, 0, 0.05);
+}
+
+#manage-projects-view th {
+    background: #f8f9fa;
+    padding: 12px;
+    text-align: left;
+    color: #7f8c8d;
+    font-size: 11px;
+    text-transform: uppercase;
+    border-bottom: 2px solid #eee;
+}
+
+#manage-projects-view td {
+    padding: 12px;
+    border-bottom: 1px solid #eee;
+    font-size: 13px;
+    color: #2c3e50;
+    vertical-align: middle;
+}
+
+.manage-btn-group {
+    display: flex;
+    gap: 8px;
+}
+
+.btn-small {
+    padding: 5px 10px;
+    font-size: 11px;
+    border-radius: 4px;
+    border: none;
+    cursor: pointer;
+    font-weight: bold;
+}
+
+.btn-start {
+    background-color: #2ecc71;
+    color: white;
+}
+
+.btn-start:hover {
+    background-color: #27ae60;
+}
+
+.btn-complete {
+    background-color: #e74c3c;
+    color: white;
+}
+
+.btn-complete:hover {
+    background-color: #c0392b;
+}
+
+.btn-hold-small {
+    background-color: #f39c12;
+    color: white;
+}
+
+.btn-hold-small:hover {
+    background-color: #d35400;
+}

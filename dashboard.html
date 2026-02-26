@@ -67,6 +67,7 @@
                 <div id="admin-controls" class="hidden">
                     <button id="add-user-btn">+ Add User</button>
                     <button id="add-project-btn">+ Add Project</button>
+                    <button id="manage-projects-btn">Manage Projects</button>
                 </div>
 
             </div>
@@ -124,6 +125,26 @@
                 <button id="toggle-completed-btn" class="secondary-btn">Show Completed Tasks</button>
                 <div id="completed-tasks-list" class="task-list hidden">
                     <!-- Completed tasks injected here -->
+                </div>
+            </div>
+
+            <!-- Manage Projects View Container -->
+            <div id="manage-projects-view" class="hidden" style="padding: 20px;">
+                <div class="dashboard-header"
+                    style="border-bottom: 2px solid #ecf0f1; padding-bottom: 15px; margin-bottom: 20px;">
+                    <h2>Manage Projects</h2>
+                </div>
+
+                <div id="active-projects-list">
+                    <!-- Active and On Hold projects injected here -->
+                </div>
+
+                <div class="completed-projects-container" style="margin-top: 40px;">
+                    <button id="toggle-completed-projects-btn" class="secondary-btn">Show Completed Projects (Last 30
+                        Days)</button>
+                    <div id="completed-projects-list" class="hidden" style="margin-top: 20px;">
+                        <!-- Completed projects injected here -->
+                    </div>
                 </div>
             </div>
         </main>
